@@ -41,7 +41,7 @@ class FirebaseSync {
                 .catch(e => { console.warn('Token cache failed:', e); });
         });
 
-        // Listen for auth state changes
+        // Track the signed-in user and notify the app
         this.auth.onAuthStateChanged((user) => {
             this.user = user;
             if (!user) {

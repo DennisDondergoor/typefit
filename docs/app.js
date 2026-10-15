@@ -28,26 +28,33 @@ class StorageManager {
         return progress;
     }
 
-    setBookProgress(bookId, chapter, paragraph) {
+    // Read-modify-write one book's progress entry, filling in defaults for a
+    // book that has none yet.
+    _updateBookProgress(bookId, mutate) {
         const allProgress = this.getAllBookProgress();
-        const existing = allProgress[bookId] || { completed: {} };
-        existing.chapter = chapter;
-        existing.paragraph = paragraph;
-        allProgress[bookId] = existing;
+        const entry = allProgress[bookId] || { chapter: 0, paragraph: 0, completed: {} };
+        if (!entry.completed) {
+            entry.completed = {};
+        }
+        mutate(entry);
+        allProgress[bookId] = entry;
         this.setAllBookProgress(allProgress);
     }
 
+    setBookProgress(bookId, chapter, paragraph) {
+        this._updateBookProgress(bookId, (entry) => {
+            entry.chapter = chapter;
+            entry.paragraph = paragraph;
+        });
+    }
+
     markParagraphCompleted(bookId, chapter, paragraph) {
-        const allProgress = this.getAllBookProgress();
-        const existing = allProgress[bookId] || { chapter: 0, paragraph: 0, completed: {} };
-        if (!existing.completed[chapter]) {
-            existing.completed[chapter] = [];
-        }
-        if (!existing.completed[chapter].includes(paragraph)) {
-            existing.completed[chapter].push(paragraph);
-        }
-        allProgress[bookId] = existing;
-        this.setAllBookProgress(allProgress);
+        this._updateBookProgress(bookId, (entry) => {
+            const done = (entry.completed[chapter] ??= []);
+            if (!done.includes(paragraph)) {
+                done.push(paragraph);
+            }
+        });
     }
 
     isParagraphCompleted(bookId, chapter, paragraph) {
@@ -289,21 +296,21 @@ class TypingSession {
         if (isCorrect) {
             this.correctChars++;
             this.position++;
-            if (this.position > this.maxPosition) {
-                this.maxPosition = this.position;
-            }
+            this.maxPosition = Math.max(this.maxPosition, this.position);
             this.lastKeyIncorrect = false;
-
-            if (this.position >= this.text.length) {
-                this.endTime = Date.now();
-                return true; // Session complete
-            }
-        } else {
-            // Don't advance position on incorrect key
-            this.lastKeyIncorrect = true;
+            return this._finishIfComplete();
         }
 
+        // Don't advance position on incorrect key
+        this.lastKeyIncorrect = true;
         return false;
+    }
+
+    // Stamp the end time and report completion once the cursor reaches the end.
+    _finishIfComplete() {
+        if (this.position < this.text.length) return false;
+        this.endTime = Date.now();
+        return true;
     }
 
     handleBackspace() {
@@ -346,23 +353,14 @@ class TypingSession {
         }
 
         // Skip all the spaces — only count new positions toward totalTyped
-        const newChars = Math.max(0, this.position + spacesToSkip - this.maxPosition);
-        for (let i = 0; i < spacesToSkip; i++) {
-            this.correctChars++;
-            this.position++;
-        }
-        if (this.position > this.maxPosition) {
-            this.maxPosition = this.position;
-        }
-        this.totalTyped += newChars;
+        // (computed before the cursor moves)
+        this.totalTyped += Math.max(0, this.position + spacesToSkip - this.maxPosition);
+        this.correctChars += spacesToSkip;
+        this.position += spacesToSkip;
+        this.maxPosition = Math.max(this.maxPosition, this.position);
         this.lastKeyIncorrect = false;
 
-        if (this.position >= this.text.length) {
-            this.endTime = Date.now();
-            return true;
-        }
-
-        return false;
+        return this._finishIfComplete();
     }
 
     getStats() {
@@ -642,6 +640,19 @@ class App {
         };
     }
 
+    // Non-practice screens paired with their Escape "back" action (null =
+    // Escape does nothing there). Built per call so the summary screen's
+    // destination tracks the current mode.
+    _navScreens() {
+        return [
+            [this.menuScreen, null],
+            [this.summaryScreen, () => this.inBookMode ? this.showChapterSelection() : this.showMenu()],
+            [this.progressScreen, () => this.showMenu()],
+            [this.bookSelectionScreen, () => this.showMenu()],
+            [this.chapterSelectionScreen, () => this.showBookSelection()],
+        ];
+    }
+
     // True when actively practicing a book (mode selected AND a book is loaded).
     get inBookMode() {
         return this.currentMode === 'books' && !!this.currentBook;
@@ -877,6 +888,9 @@ class App {
                 this.syncToCloud();
             }
 
+            // Strip Gutenberg _italic_ markers from book text
+            text = this.stripGutenbergItalics(text);
+
             // Show chapter title with paragraph info
             this.updateChapterTitle(chapter, this.bookChapter, this.bookParagraph);
             this.chapterTitle.classList.remove('hidden');
@@ -891,11 +905,6 @@ class App {
                 return;
             }
             text = TextGenerator.getText(this.currentMode, 10);
-        }
-
-        // Strip Gutenberg _italic_ markers from book text
-        if (this.inBookMode) {
-            text = this.stripGutenbergItalics(text);
         }
 
         this.session = new TypingSession(text);
@@ -960,7 +969,7 @@ class App {
         const lastIncorrect = this.session.lastKeyIncorrect;
 
         // Update from specified position (or pos-1) to current position +1
-        const start = fromPos !== null ? fromPos : Math.max(0, pos - 1);
+        const start = fromPos ?? Math.max(0, pos - 1);
         const end = Math.min(pos + 1, this.charSpans.length - 1);
 
         for (let i = start; i <= end; i++) {
@@ -1113,38 +1122,17 @@ class App {
             return;
         }
 
-        // Handle Escape for navigation screens
-        if (e.key === 'Escape') {
-            if (this.progressScreen.classList.contains('active')) {
-                this.showMenu();
-                return;
+        // Non-practice screens: arrow keys navigate, Escape goes back. One
+        // table, so the two key paths can't drift apart on which screens
+        // they cover.
+        const nav = this._navScreens().find(([screen]) => screen.classList.contains('active'));
+        if (nav) {
+            const back = nav[1];
+            if (e.key === 'Escape' && back) {
+                back();
+            } else {
+                this.handleNavKey(e);
             }
-            if (this.chapterSelectionScreen.classList.contains('active')) {
-                this.showBookSelection();
-                return;
-            }
-            if (this.bookSelectionScreen.classList.contains('active')) {
-                this.showMenu();
-                return;
-            }
-            if (this.summaryScreen.classList.contains('active')) {
-                if (this.inBookMode) {
-                    this.showChapterSelection();
-                } else {
-                    this.showMenu();
-                }
-                return;
-            }
-        }
-
-        // Arrow-key navigation on menu, summary, progress, and book/chapter
-        // selection screens
-        if (this.menuScreen.classList.contains('active') ||
-            this.summaryScreen.classList.contains('active') ||
-            this.progressScreen.classList.contains('active') ||
-            this.bookSelectionScreen.classList.contains('active') ||
-            this.chapterSelectionScreen.classList.contains('active')) {
-            this.handleNavKey(e);
             return;
         }
 
@@ -1578,20 +1566,16 @@ class App {
             const completedCount = completedInChapter.length;
             const isCurrent = bookStarted && index === progress.chapter;
             const isCompleted = completedCount === paragraphCount;
+            const inProgress = !isCompleted && (completedCount > 0 || isCurrent);
             const paragraphNoun = paragraphCount === 1 ? 'paragraph' : 'paragraphs';
 
-            let statusText;
-            let statusClass = '';
-            if (isCompleted) {
-                statusText = 'Completed';
-            } else if (completedCount > 0 || isCurrent) {
-                statusText = `${completedCount}/${paragraphCount} ${paragraphNoun}`;
-                statusClass = 'in-progress';
-            } else {
-                statusText = `${paragraphCount} ${paragraphNoun}`;
-            }
-
-            const cardClass = isCompleted ? 'completed' : ((completedCount > 0 || isCurrent) ? 'current' : '');
+            const statusText = isCompleted
+                ? 'Completed'
+                : inProgress
+                    ? `${completedCount}/${paragraphCount} ${paragraphNoun}`
+                    : `${paragraphCount} ${paragraphNoun}`;
+            const statusClass = inProgress ? 'in-progress' : '';
+            const cardClass = isCompleted ? 'completed' : (inProgress ? 'current' : '');
 
             return `
                 <div class="chapter-card ${cardClass}" data-chapter-index="${index}">
@@ -1622,14 +1606,11 @@ class App {
     selectChapter(chapterIndex) {
         if (!this.currentBook) return;
 
-        // Find first uncompleted paragraph in this chapter
+        // First uncompleted paragraph in this chapter. If the whole chapter is
+        // done findNextUncompleted moves past it — start at paragraph 0 anyway.
         const next = this.findNextUncompleted(chapterIndex, -1);
-        // If all paragraphs in this chapter are done, start at paragraph 0 anyway
-        if (next.chapter !== chapterIndex) {
-            this.storage.setBookProgress(this.currentBook.id, chapterIndex, 0);
-        } else {
-            this.storage.setBookProgress(this.currentBook.id, next.chapter, next.paragraph);
-        }
+        const start = next.chapter === chapterIndex ? next : { chapter: chapterIndex, paragraph: 0 };
+        this.storage.setBookProgress(this.currentBook.id, start.chapter, start.paragraph);
         this.syncToCloud();
         this.startPractice();
     }
