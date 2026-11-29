@@ -30,7 +30,15 @@ Run a local server (see Local Development below) and open http://localhost:8000.
 2. **Python Code**: Snippets with Python-specific characters and indentation
 3. **Books**: Type through classic and contemporary literature (short stories to novels), sorted by length with progress saved per book
 
-*Some books licensed under CC BY-NC-SA 2.5 (Cory Doctorow)*
+### Licensed Texts
+
+Some stories are used under Creative Commons Attribution-NonCommercial-ShareAlike (CC BY-NC-SA) licenses:
+
+- **Cory Doctorow**: Printcrime, When Sysadmins Ruled the Earth, I, Robot and After the Siege, from Overclocked (CC BY-NC-SA 2.5)
+- **Kelly Link**: Carnation, Lily, Lily, Rose, from Stranger Things Happen (CC BY-NC-SA)
+- **Benjamin Rosenbaum**: The House Beyond Your Sky, first published in Strange Horizons, 2006 (CC BY-NC-SA 2.5)
+
+The other books are in the public domain in the US.
 
 ## Local Development
 
