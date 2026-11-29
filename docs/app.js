@@ -1190,8 +1190,10 @@ class App {
             return;
         }
 
-        // Ignore key combinations (except Shift)
-        if (e.ctrlKey || e.altKey || e.metaKey) {
+        // Ignore shortcuts (Cmd, Ctrl). Option on a Mac and AltGr on Windows
+        // (reported as Ctrl+Alt) type real characters such as €, so let those through.
+        const altGraph = e.getModifierState && e.getModifierState('AltGraph');
+        if (e.metaKey || (e.ctrlKey && !altGraph)) {
             return;
         }
 
@@ -1375,14 +1377,26 @@ class App {
         this._initKeyNav([[this.clearDataBtn]], { startRow: -1 });
     }
 
+    // One load per src: a second request while the first is still in flight
+    // (e.g. Enter pressed twice) waits on it instead of injecting the script
+    // again, which would redeclare its consts. A failed load can be retried.
     _loadScript(src) {
-        return new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = src;
-            script.onload = resolve;
-            script.onerror = reject;
-            document.head.appendChild(script);
-        });
+        this._scriptLoads ??= new Map();
+        if (!this._scriptLoads.has(src)) {
+            const load = new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = src;
+                script.onload = resolve;
+                script.onerror = (err) => {
+                    script.remove();
+                    this._scriptLoads.delete(src);
+                    reject(err);
+                };
+                document.head.appendChild(script);
+            });
+            this._scriptLoads.set(src, load);
+        }
+        return this._scriptLoads.get(src);
     }
 
     async loadBooks() {
