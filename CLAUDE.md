@@ -27,6 +27,8 @@ node --test
 
 `tests/typing-session.test.js` covers `TypingSession`. app.js is a browser script with no exports, so the test cuts the class out of the source (from `class TypingSession` to the next top-level `class`) and evaluates it alone, with a mocked `Date.now`. Keep `TypingSession` free of DOM and other-class references so this keeps working. Tests live outside `docs/` so they aren't deployed.
 
+`tests/content.test.js` checks `data.js` and `books.js`: no empty paragraphs or chapters, no Gutenberg `_italic_` markers, no tab characters, no snippet starting with whitespace, and every character typeable. app.js has no runtime handling for any of these, so **run the tests after adding or editing content** and fix the content, not the app.
+
 ## Architecture
 
 Single-page app with screen toggling (add/remove `active` class). All source is in `docs/`:

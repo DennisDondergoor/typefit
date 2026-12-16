@@ -426,10 +426,7 @@ class TextGenerator {
     }
 
     static getPythonSnippets(targetWords = 25) {
-        // Filter out snippets that start with whitespace (they're continuations).
-        // PYTHON_SNIPPETS is static, so compute the valid subset once.
-        this._validSnippets ??= PYTHON_SNIPPETS.filter(s => s.length > 0 && !/^\s/.test(s));
-        return this._selectByWordCount(this._validSnippets, targetWords, '\n\n');
+        return this._selectByWordCount(PYTHON_SNIPPETS, targetWords, '\n\n');
     }
 
     static getText(mode, length) {
@@ -652,12 +649,12 @@ class App {
     }
 
     // Non-practice screens paired with their Escape "back" action (null =
-    // Escape does nothing there). Built per call so the summary screen's
-    // destination tracks the current mode.
+    // Escape does nothing there). The summary only follows sentences/code
+    // sessions: books mode auto-advances to the next paragraph instead.
     _navScreens() {
         return [
             [this.menuScreen, null],
-            [this.summaryScreen, () => this.inBookMode ? this.showChapterSelection() : this.showMenu()],
+            [this.summaryScreen, () => this.showMenu()],
             [this.progressScreen, () => this.showMenu()],
             [this.bookSelectionScreen, () => this.showMenu()],
             [this.chapterSelectionScreen, () => this.showBookSelection()],
@@ -840,10 +837,6 @@ class App {
         this.pauseOverlay.classList.add('hidden');
     }
 
-    isParagraphEmpty(text) {
-        return !text || text.trim() === '';
-    }
-
     showBookComplete() {
         this.showToast('Congratulations! You have completed the entire book!', 5000);
         this.showBookSelection();
@@ -875,32 +868,10 @@ class App {
                 this.syncToCloud();
             }
 
-            // Get current paragraph (skip empty ones)
-            let chapter = this.currentBook.chapters[this.bookChapter];
+            // Book content is checked by tests/content.test.js (no empty
+            // paragraphs or chapters), so the paragraph is typeable as is
+            const chapter = this.currentBook.chapters[this.bookChapter];
             text = chapter.paragraphs[this.bookParagraph];
-            let skippedEmpty = false;
-            while (this.isParagraphEmpty(text)) {
-                skippedEmpty = true;
-                this.storage.markParagraphCompleted(this.currentBook.id, this.bookChapter, this.bookParagraph);
-                const next = this.findNextUncompleted(this.bookChapter, this.bookParagraph);
-                if (next.chapter >= this.currentBook.chapters.length) {
-                    this.syncToCloud();
-                    this.showBookComplete();
-                    return;
-                }
-                this.bookChapter = next.chapter;
-                this.bookParagraph = next.paragraph;
-                this.storage.setBookProgress(this.currentBook.id, next.chapter, next.paragraph);
-                chapter = this.currentBook.chapters[this.bookChapter];
-                text = chapter.paragraphs[this.bookParagraph];
-            }
-            // Persist progress advanced by skipping, like skipParagraph/endSession do
-            if (skippedEmpty) {
-                this.syncToCloud();
-            }
-
-            // Strip Gutenberg _italic_ markers from book text
-            text = this.stripGutenbergItalics(text);
 
             // Show chapter title with paragraph info
             this.updateChapterTitle(chapter, this.bookChapter, this.bookParagraph);
@@ -932,16 +903,11 @@ class App {
         // Build all spans once
         const text = this.session.text;
         this.textDisplay.innerHTML = text.split('').map((char, i) => {
-            let displayChar = char;
-            let extraClass = '';
-            if (char === '\n') {
-                displayChar = '\u21b5\n';
-                extraClass = ' newline';
-            } else if (char === '\t') {
-                displayChar = '    ';
-            }
             const state = i === 0 ? 'current' : 'pending';
-            return `<span class="char ${state}${extraClass}">${this.escapeHtml(displayChar)}</span>`;
+            if (char === '\n') {
+                return `<span class="char ${state} newline">\u21b5\n</span>`;
+            }
+            return `<span class="char ${state}">${this.escapeHtml(char)}</span>`;
         }).join('');
 
         // Store span references for fast updates
@@ -1061,11 +1027,6 @@ class App {
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-    }
-
-    stripGutenbergItalics(text) {
-        // Remove Gutenberg Project _italic_ markers (but not __bold__ with double underscores)
-        return text.replace(/(?<![_])_([^_]+)_(?![_])/g, '$1');
     }
 
     showConfirm(message, subtitle, onConfirm) {
@@ -1245,54 +1206,30 @@ class App {
     skipParagraph(direction) {
         if (!this.currentBook) return;
 
-        let newParagraph = this.bookParagraph;
-        let newChapter = this.bookChapter;
-        const step = direction > 0 ? 1 : -1;
-        const maxSteps = 1000;
+        const chapters = this.currentBook.chapters;
+        let chapter = this.bookChapter;
+        let paragraph = this.bookParagraph + (direction > 0 ? 1 : -1);
 
-        for (let i = 0; i < maxSteps; i++) {
-            newParagraph += step;
-            const currentChapterData = this.currentBook.chapters[newChapter];
-
-            // Handle chapter boundaries
-            if (newParagraph < 0) {
-                if (newChapter > 0) {
-                    newChapter--;
-                    newParagraph = this.currentBook.chapters[newChapter].paragraphs.length - 1;
-                } else {
-                    return; // Already at first paragraph of first chapter
-                }
-            } else if (newParagraph >= currentChapterData.paragraphs.length) {
-                if (newChapter < this.currentBook.chapters.length - 1) {
-                    newChapter++;
-                    newParagraph = 0;
-                } else {
-                    return; // Already at last paragraph of last chapter
-                }
-            }
-
-            const text = this.currentBook.chapters[newChapter].paragraphs[newParagraph];
-
-            // Skip empty paragraphs silently
-            if (this.isParagraphEmpty(text)) {
-                this.storage.markParagraphCompleted(this.currentBook.id, newChapter, newParagraph);
-                this.storage.setBookProgress(this.currentBook.id, newChapter, newParagraph);
-                continue;
-            }
-
-            // Found a valid paragraph
-            this.bookChapter = newChapter;
-            this.bookParagraph = newParagraph;
-            this.storage.setBookProgress(this.currentBook.id, newChapter, newParagraph);
-            this.syncToCloud();
-
-            const newChapterData = this.currentBook.chapters[newChapter];
-            this.session = new TypingSession(this.stripGutenbergItalics(text));
-            this.updateChapterTitle(newChapterData, newChapter, newParagraph);
-            this.renderText();
-            this.updateScrollIndicator();
-            return;
+        // Cross chapter boundaries; stop at either end of the book
+        if (paragraph < 0) {
+            if (chapter === 0) return;
+            chapter--;
+            paragraph = chapters[chapter].paragraphs.length - 1;
+        } else if (paragraph >= chapters[chapter].paragraphs.length) {
+            if (chapter === chapters.length - 1) return;
+            chapter++;
+            paragraph = 0;
         }
+
+        this.bookChapter = chapter;
+        this.bookParagraph = paragraph;
+        this.storage.setBookProgress(this.currentBook.id, chapter, paragraph);
+        this.syncToCloud();
+
+        this.session = new TypingSession(chapters[chapter].paragraphs[paragraph]);
+        this.updateChapterTitle(chapters[chapter], chapter, paragraph);
+        this.renderText();
+        this.updateScrollIndicator();
     }
 
     endSession() {
