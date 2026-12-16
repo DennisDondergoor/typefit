@@ -370,9 +370,13 @@ class TypingSession {
         const elapsedMinutes = elapsedMs / 60000;
         const elapsedSeconds = Math.floor(elapsedMs / 1000);
 
-        // WPM: (correct characters / 5) / minutes
+        // WPM: (correct characters / 5) / minutes. The clock starts on the
+        // first keystroke, so that character took no measured time: n chars
+        // span n-1 intervals. Counting all n inflates short texts ("Yes." at a
+        // true 80 WPM scored 107).
+        const timedChars = Math.max(0, this.correctChars - 1);
         const wpm = elapsedMinutes > 0
-            ? Math.round((this.correctChars / 5) / elapsedMinutes)
+            ? Math.round((timedChars / 5) / elapsedMinutes)
             : 0;
 
         // Accuracy: (correct / total) * 100
@@ -383,6 +387,7 @@ class TypingSession {
         return {
             wpm,
             accuracy,
+            elapsedMs,
             elapsedSeconds,
             totalChars: this.text.length
         };
@@ -619,8 +624,14 @@ class App {
                 this.authBtn.textContent = 'Sign out';
                 this.syncStatus.textContent = 'Loading from cloud...';
                 this._suppressSync = true;
-                await this.loadFromCloud();
-                this._suppressSync = false;
+                try {
+                    await this.loadFromCloud();
+                } catch (err) {
+                    // A bad merge must not leave sync switched off for the page
+                    console.error('Cloud merge failed:', err);
+                } finally {
+                    this._suppressSync = false;
+                }
                 this.syncToCloud();
                 this.syncStatus.textContent = `Signed in as ${this.firebase.getUserName()}`;
             } else {
@@ -1293,7 +1304,9 @@ class App {
             mode: this.currentMode,
             wpm: stats.wpm,
             accuracy: stats.accuracy,
-            time: stats.elapsedSeconds,
+            // Round, don't floor: these add up into the Today/Total timers,
+            // and flooring every paragraph undercounts by ~0.5s each
+            time: Math.round(stats.elapsedMs / 1000),
             chars: stats.totalChars,
             date: new Date().toISOString()
         };
@@ -1644,7 +1657,12 @@ class App {
                 }
             }
         }
-        // All done — return end position
+        // Nothing left ahead: wrap to the start, since paragraphs before the
+        // starting point (jumped past via chapter select or PageDown) may
+        // still be open. Only a search from the very start means "book done".
+        if (fromChapter > 0 || fromParagraph >= 0) {
+            return this.findNextUncompleted(0, -1);
+        }
         return { chapter: this.currentBook.chapters.length, paragraph: 0 };
     }
 
