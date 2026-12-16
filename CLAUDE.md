@@ -18,7 +18,14 @@ python3 -m http.server 8000 -d docs
 # Open http://localhost:8000
 ```
 
-No build step, no package manager, no tests. The app is a static site served from the `docs/` directory (GitHub Pages).
+No build step, no package manager. The app is a static site served from the `docs/` directory (GitHub Pages).
+
+```bash
+# Run the tests (Node's built-in runner, no dependencies)
+node --test
+```
+
+`tests/typing-session.test.js` covers `TypingSession`. app.js is a browser script with no exports, so the test cuts the class out of the source (from `class TypingSession` to the next top-level `class`) and evaluates it alone, with a mocked `Date.now`. Keep `TypingSession` free of DOM and other-class references so this keeps working. Tests live outside `docs/` so they aren't deployed.
 
 ## Architecture
 
