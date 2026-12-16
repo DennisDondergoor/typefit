@@ -288,8 +288,10 @@ class TypingSession {
         const dashMatch = (key === '-' && (expected === '\u2014' || expected === '\u2013'));
         const isCorrect = key === expected || key === normalizedExpected || dashMatch;
 
-        // Only count toward totalTyped at new positions (not retyping after backspace)
-        if (this.position >= this.maxPosition) {
+        // Every wrong key counts toward totalTyped, wherever it lands. A correct
+        // key only counts at a new position: retyping text you backspaced over
+        // isn't extra work to score, but mistakes made while retyping are.
+        if (!isCorrect || this.position >= this.maxPosition) {
             this.totalTyped++;
         }
 
@@ -344,11 +346,12 @@ class TypingSession {
             }
         }
 
-        // If no spaces to skip, treat as incorrect (don't advance)
+        // If no spaces to skip, treat as a wrong key: don't advance, count it
+        // wherever it lands, and show the error mark (so the next Backspace
+        // only clears the mark, as after any other wrong key)
         if (spacesToSkip === 0) {
-            if (this.position >= this.maxPosition) {
-                this.totalTyped++;
-            }
+            this.totalTyped++;
+            this.lastKeyIncorrect = true;
             return false;
         }
 

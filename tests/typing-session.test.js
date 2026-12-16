@@ -82,6 +82,25 @@ test('backspace over correct text then retyping does not inflate the counts', ()
     assert.equal(s.getStats().accuracy, 100);
 });
 
+test('wrong keys while retyping backspaced text count against accuracy', () => {
+    const s = new TypingSession('abcd');
+    type(s, 'ab');
+    s.handleBackspace();
+    type(s, 'xy');     // two mistakes on the revisited "b"
+    s.handleBackspace(); // clear the error mark
+    type(s, 'bcd');
+    assert.equal(s.totalTyped, 6); // 4 new positions + 2 mistakes
+    assert.equal(s.getStats().accuracy, 67);
+});
+
+test('a Tab miss while retyping counts against accuracy', () => {
+    const s = new TypingSession('ab');
+    type(s, 'ab');
+    s.handleBackspace();
+    s.handleTab(); // "b" ahead, not a space
+    assert.equal(s.totalTyped, 3);
+});
+
 test('backspace at the start does nothing', () => {
     const s = new TypingSession('a');
     s.handleBackspace();
@@ -131,6 +150,24 @@ test('Tab with no space ahead counts as a miss and does not move', () => {
     assert.equal(s.position, 0);
     assert.equal(s.totalTyped, 1);
     assert.equal(s.correctChars, 0);
+});
+
+test('a Tab miss shows the error mark, and Backspace then only clears it', () => {
+    const s = new TypingSession('ab');
+    s.handleKey('a');
+    s.handleTab();
+    assert.equal(s.lastKeyIncorrect, true);
+    s.handleBackspace();
+    assert.equal(s.position, 1, 'the correctly typed "a" is kept');
+    assert.equal(s.lastKeyIncorrect, false);
+});
+
+test('a space skipped by Tab clears an earlier error mark', () => {
+    const s = new TypingSession(' a');
+    s.handleKey('x');
+    s.handleTab();
+    assert.equal(s.lastKeyIncorrect, false);
+    assert.equal(s.position, 1);
 });
 
 test('Tab can complete the session', () => {
