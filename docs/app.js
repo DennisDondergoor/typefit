@@ -604,6 +604,16 @@ class App {
         // Keystrokes can't reach an unfocused window, so pause on blur too
         window.addEventListener('blur', () => this.autoPause());
         window.addEventListener('beforeunload', flushSync);
+
+        // Resizing or zooming reflows the text: bring the current character
+        // back into view and move the cursor with it, instead of leaving both
+        // stale until the next keystroke
+        window.addEventListener('resize', () => {
+            if (!this.session || !this.practiceScreen.classList.contains('active')) return;
+            this.updateCharDisplay();
+            this._snapCursor();
+            this.updateScrollIndicator();
+        });
     }
 
     initFirebase() {
@@ -895,9 +905,22 @@ class App {
         this.session = new TypingSession(text);
         this.renderText();
         this.showScreen(this.practiceScreen);
-        // Position cursor and scroll indicator after screen is visible (getBoundingClientRect needs layout)
-        this.updateCursorPosition();
+        // Position cursor and scroll indicator after screen is visible
+        // (getBoundingClientRect needs layout). Snap, don't animate: renderText
+        // measured the hidden screen, so the cursor would slide in from the
+        // top-left corner.
+        this._snapCursor();
         this.updateScrollIndicator();
+    }
+
+    // Move the typing cursor to the current character instantly, without
+    // the CSS slide used between keystrokes.
+    _snapCursor() {
+        if (!this.cursorEl) return;
+        this.cursorEl.style.transition = 'none';
+        this.updateCursorPosition();
+        this.cursorEl.offsetHeight; // force reflow so the move isn't animated
+        this.cursorEl.style.transition = '';
     }
 
     renderText() {
@@ -921,8 +944,6 @@ class App {
             this.cursorEl = document.createElement('div');
             this.cursorEl.className = 'typing-cursor';
         }
-        // Disable transition so cursor snaps to initial position
-        this.cursorEl.style.transition = 'none';
         this.textDisplay.appendChild(this.cursorEl);
 
         // Set up scroll indicator (lives outside text-display in the wrapper)
@@ -935,11 +956,8 @@ class App {
         // Reset scroll to top for new text
         this.textDisplay.scrollTop = 0;
 
-        // Position cursor on first character, then restore transition
-        this.updateCursorPosition();
-        // Force reflow before restoring transition
-        this.cursorEl.offsetHeight;
-        this.cursorEl.style.transition = '';
+        // Position cursor on the first character
+        this._snapCursor();
     }
 
     updateCharDisplay(fromPos = null) {
